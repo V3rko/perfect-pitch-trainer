@@ -45,7 +45,7 @@ describe('Quiz', () => {
     answerMany(q, 19, 19);
     expect(q.activeNotes()).toHaveLength(3);
     const t = q.next();
-    expect(q.answer(t).unlocked).toBe('A');
+    expect(q.answer(t)?.unlocked).toBe('A');
     expect(q.activeNotes()).toEqual(['C', 'E', 'G', 'A']);
   });
   it('does not unlock at 15/20 (75%)', () => {
