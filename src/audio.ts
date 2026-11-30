@@ -1,93 +1,126 @@
-import { frequency, type NoteName } from './notes';
-import type { Instrument } from './storage';
+import { frequency, sampleName, type Pitch } from './notes';
+import type { Instrument } from './levels';
+import type { Question } from './engine';
 
-const FADE = 0.03;          // seconds, to avoid clicks when cutting a voice
-const SINE_LENGTH = 1.5;    // seconds
+const RELEASE = 0.08;          // seconds of fade at the end of a note
+const CUT = 0.03;              // fade when a note is interrupted
+const DISTRACTOR_LEN = 0.18;
+const DISTRACTOR_GAP = 0.8;
 
-interface Voice { gain: GainNode; stop: (t: number) => void }
+interface Voice { gain: GainNode; src: AudioScheduledSourceNode }
 
 export class Player {
   private ctx: AudioContext | null = null;
   private buffers = new Map<string, Promise<AudioBuffer>>();
-  private voice: Voice | null = null;
-  private seq = 0; // increments per play(); stale async loads are dropped
+  private voices = new Set<Voice>();
+  private seq = 0; // bumps on every play/stop; stale async loads are dropped
 
   constructor(private baseUrl: string) {}
 
-  /** Must be called from a user gesture on mobile (autoplay policy). */
+  /** Create/resume lazily: mobile browsers only allow audio after a user gesture. */
   private context(): AudioContext {
     if (!this.ctx) this.ctx = new AudioContext();
     if (this.ctx.state === 'suspended') void this.ctx.resume();
     return this.ctx;
   }
 
-  private sampleUrl(inst: Exclude<Instrument, 'sine'>, note: NoteName): string {
-    return `${this.baseUrl}samples/${inst}/${note}4.mp3`;
-  }
-
-  private load(inst: Exclude<Instrument, 'sine'>, note: NoteName): Promise<AudioBuffer> {
-    const url = this.sampleUrl(inst, note);
-    let p = this.buffers.get(url);
-    if (!p) {
+  private load(inst: Exclude<Instrument, 'sine'>, p: Pitch): Promise<AudioBuffer> {
+    const url = `${this.baseUrl}samples/${inst}/${sampleName(p)}.mp3`;
+    let pr = this.buffers.get(url);
+    if (!pr) {
       const ctx = this.context();
-      p = fetch(url)
+      pr = fetch(url)
         .then((r) => { if (!r.ok) throw new Error(`${r.status} ${url}`); return r.arrayBuffer(); })
         .then((b) => ctx.decodeAudioData(b));
-      p.catch(() => this.buffers.delete(url)); // allow retry
-      this.buffers.set(url, p);
+      pr.catch(() => this.buffers.delete(url)); // allow a retry later
+      this.buffers.set(url, pr);
     }
-    return p;
+    return pr;
   }
 
-  /** Warm the cache for one instrument so the first quiz note plays instantly. */
-  preload(inst: Instrument, notes: NoteName[]): void {
+  preload(inst: Instrument, pitches: Pitch[]): void {
     if (inst === 'sine') return;
-    for (const n of notes) this.load(inst, n).catch(() => {});
+    for (const p of pitches) this.load(inst, p).catch(() => {});
   }
 
   stop(): void {
-    if (!this.voice || !this.ctx) return;
+    this.seq++;
+    if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    const g = this.voice.gain.gain;
-    g.cancelScheduledValues(t);
-    g.setValueAtTime(g.value, t);
-    g.linearRampToValueAtTime(0, t + FADE);
-    this.voice.stop(t + FADE + 0.01);
-    this.voice = null;
+    for (const v of this.voices) {
+      const g = v.gain.gain;
+      g.cancelScheduledValues(t);
+      g.setValueAtTime(g.value, t);
+      g.linearRampToValueAtTime(0, t + CUT);
+      try { v.src.stop(t + CUT + 0.01); } catch { /* already stopped */ }
+    }
+    this.voices.clear();
   }
 
-  async play(note: NoteName, inst: Instrument, volume: number): Promise<void> {
-    const ctx = this.context();
-    const id = ++this.seq;
-    this.stop();
-    const t = ctx.currentTime;
+  private schedule(p: Pitch, inst: Instrument, at: number, len: number, vol: number, buf?: AudioBuffer): void {
+    const ctx = this.ctx!;
     const gain = ctx.createGain();
-
+    const level = inst === 'sine' ? vol * 0.5 : vol;
+    let src: AudioScheduledSourceNode;
     if (inst === 'sine') {
       const osc = ctx.createOscillator();
       osc.type = 'sine';
-      osc.frequency.value = frequency(note);
-      gain.gain.setValueAtTime(0, t);
-      gain.gain.linearRampToValueAtTime(volume * 0.5, t + 0.02);
-      gain.gain.setValueAtTime(volume * 0.5, t + SINE_LENGTH - 0.3);
-      gain.gain.linearRampToValueAtTime(0, t + SINE_LENGTH);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + SINE_LENGTH);
-      this.voice = { gain, stop: (at) => osc.stop(at) };
-      return;
+      osc.frequency.value = frequency(p);
+      src = osc;
+    } else {
+      const b = ctx.createBufferSource();
+      b.buffer = buf!;
+      src = b;
     }
-
-    const buffer = await this.load(inst, note);
-    if (id !== this.seq) return; // a newer note was requested meanwhile
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    const now = ctx.currentTime;
-    gain.gain.setValueAtTime(volume, now);
+    gain.gain.setValueAtTime(0, at);
+    gain.gain.linearRampToValueAtTime(level, at + 0.01);
+    gain.gain.setValueAtTime(level, at + Math.max(0.02, len - RELEASE));
+    gain.gain.linearRampToValueAtTime(0, at + len);
     src.connect(gain);
     gain.connect(ctx.destination);
-    src.start(now);
-    this.voice = { gain, stop: (at) => { try { src.stop(at); } catch { /* already stopped */ } } };
+    src.start(at);
+    src.stop(at + len + 0.02);
+    const v = { gain, src };
+    this.voices.add(v);
+    src.onended = () => this.voices.delete(v);
+  }
+
+  /**
+   * Plays a list of note groups one after another (notes in a group sound together).
+   * Resolves with the delay in seconds until the LAST group starts, or null if cancelled.
+   */
+  private async playGroups(groups: { pitches: Pitch[]; len: number; gapAfter?: number }[], inst: Instrument, vol: number): Promise<number | null> {
+    const ctx = this.context();
+    this.stop();
+    const id = this.seq;
+    const all = groups.flatMap((g) => g.pitches);
+    const bufs = inst === 'sine' ? [] : await Promise.all(all.map((p) => this.load(inst, p)));
+    if (id !== this.seq) return null; // something newer was requested meanwhile
+    let t = ctx.currentTime + 0.03;
+    const t0 = t;
+    let i = 0;
+    let lastStart = t;
+    for (const g of groups) {
+      lastStart = t;
+      for (const p of g.pitches) this.schedule(p, inst, t, g.len, vol, bufs[i++]);
+      t += g.len + (g.gapAfter ?? 0);
+    }
+    return lastStart - t0;
+  }
+
+  playPitch(p: Pitch, inst: Instrument, len: number, vol: number): Promise<number | null> {
+    return this.playGroups([{ pitches: [p], len }], inst, vol);
+  }
+
+  /** Distractor melody (if any) then the target (with its chord partner if any). */
+  playQuestion(q: Question, len: number, vol: number, withDistractor = true): Promise<number | null> {
+    const groups: { pitches: Pitch[]; len: number; gapAfter?: number }[] = [];
+    if (withDistractor && q.distractor) {
+      q.distractor.forEach((p, i) => groups.push({
+        pitches: [p], len: DISTRACTOR_LEN, gapAfter: i === q.distractor!.length - 1 ? DISTRACTOR_GAP : 0.02,
+      }));
+    }
+    groups.push({ pitches: q.chordUpper ? [q.target, q.chordUpper] : [q.target], len });
+    return this.playGroups(groups, q.instrument, vol);
   }
 }
