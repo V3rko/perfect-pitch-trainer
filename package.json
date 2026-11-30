@@ -1,13 +1,15 @@
 {
   "name": "perfect-pitch-trainer",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
-    "test": "vitest run"
+    "test": "vitest run",
+    "local": "npm run build && vite preview --port 4173 --strictPort --open",
+    "apk": "./scripts/build-apk.sh"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.3",

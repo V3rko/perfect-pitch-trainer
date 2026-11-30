@@ -1,24 +1,49 @@
 # Perfect Pitch Trainer
 
-Installable web app (PWA) to train your ear on the 7 natural notes C D E F G A B (octave 4, A4 = 440 Hz).
+Ear-training app to learn absolute ("perfect") pitch, step by step. Android APK + runs locally on Linux.
 
-**Live:** https://v3rko.github.io/perfect-pitch-trainer/
+## Download (Android)
+Get the latest `perfect-pitch-*.apk` from [Releases](../../releases), open it on your phone and allow
+"install unknown apps" for your browser/file manager when Android asks.
 
-- **Explore** – tap a note to hear it and see its frequency.
-- **Quiz** – identify random notes; start with C, E, G and unlock A, D, F, B at ≥ 80 % over 20 answers (or train on all 7).
-- Instruments: piano, guitar, violin, flute (FluidR3 GM soundfont, MIT) or a pure sine tone.
-- Note names in letters or Do Ré Mi; works offline once loaded.
+## The course
+| Level | What you train |
+|---|---|
+| 1 First colours | C, E, G → unlock A, D, F, B (your instrument, octave 4) |
+| 2 Any instrument | 7 naturals, random instrument |
+| 3 Any octave | 7 naturals, octaves 3–5 |
+| 4 The black keys | add F♯, B♭, C♯, E♭, G♯ one at a time |
+| 5 All twelve, anywhere | 12 notes, random instrument, octaves 3–5 |
+| 6 Quick ear | short notes + time limit |
+| 7 No anchor | a random melody first to erase any reference, octaves 2–6 |
+| 8 Inside a chord | name the lowest of two notes (optional) |
 
-## Install
-- **Android (Chrome):** open the live URL → ⋮ menu → *Add to Home screen / Install app*.
-- **Arch Linux (Chromium/Chrome):** open the URL → install icon in the address bar. Firefox: just bookmark it.
+New notes unlock at 80 % over 20 answers; a level is passed at the difficulty's target over 40 answers.
+
+**Difficulty** (Easy / Normal / Hard) changes replays (∞/2/0), note length, time limits and the pass target (85/90/95 %).
+
+Also: 60-question sessions, daily goal and streak, per-note accuracy, "most confused" pairs with one-tap drills,
+free Practice mode (any notes / instruments / octaves), Explore with frequencies for every note (A4 = 440 Hz).
+
+## Use on Linux
+```sh
+npm install
+npm run local    # builds and opens http://localhost:4173 — Chromium can "install" it as an app
+```
+
+## Build the APK
+Needs JDK 21 and the Android SDK (`~/Android/Sdk`, or set `ANDROID_HOME`).
+```sh
+npm run apk      # -> apk/perfect-pitch-<version>.apk
+```
+The signing key is created on first build in `~/Android/keystores/` (outside the repo).
+**Back it up** — Android only accepts updates signed with the same key.
 
 ## Develop
 ```sh
-npm install
-npm run dev      # http://localhost:5173/perfect-pitch-trainer/
-npm test
-npm run build
-./scripts/fetch-samples.sh   # re-download samples if needed
+npm run dev      # dev server
+npm test         # unit tests (notes, engine, storage)
+./scripts/fetch-samples.sh     # re-download instrument samples
+./scripts/android-assets.sh    # regenerate Android icons/splash from public/icon*.svg
 ```
-Pushing to `main` deploys to GitHub Pages via Actions.
+Sounds: FluidR3 GM soundfont (MIT) via gleitz/midi-js-soundfonts.

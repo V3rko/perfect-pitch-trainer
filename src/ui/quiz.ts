@@ -99,9 +99,8 @@ export class QuizSession {
     if (this.phase === 'asking') {
       if (this.replaysLeft <= 0) return;
       this.replaysLeft--;
-      const tok = ++this.token;
-      void this.app.player.playQuestion(this.q!, this.hooks.noteLen(), this.app.settings.volume)
-        .then(() => { if (tok === this.token) this.app.render(); });
+      // playCurrent also starts the countdown if the first play was cut short before it began
+      void this.playCurrent();
       this.app.render();
     } else if (this.phase === 'answered' && this.q) {
       void this.app.player.playQuestion(this.q, this.hooks.noteLen(), this.app.settings.volume, false);
