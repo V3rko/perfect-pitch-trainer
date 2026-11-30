@@ -10,6 +10,7 @@ export class Player {
   private ctx: AudioContext | null = null;
   private buffers = new Map<string, Promise<AudioBuffer>>();
   private voice: Voice | null = null;
+  private seq = 0; // increments per play(); stale async loads are dropped
 
   constructor(private baseUrl: string) {}
 
@@ -57,10 +58,10 @@ export class Player {
 
   async play(note: NoteName, inst: Instrument, volume: number): Promise<void> {
     const ctx = this.context();
+    const id = ++this.seq;
     this.stop();
-    const gain = ctx.createGain();
-    gain.connect(ctx.destination);
     const t = ctx.currentTime;
+    const gain = ctx.createGain();
 
     if (inst === 'sine') {
       const osc = ctx.createOscillator();
@@ -71,6 +72,7 @@ export class Player {
       gain.gain.setValueAtTime(volume * 0.5, t + SINE_LENGTH - 0.3);
       gain.gain.linearRampToValueAtTime(0, t + SINE_LENGTH);
       osc.connect(gain);
+      gain.connect(ctx.destination);
       osc.start(t);
       osc.stop(t + SINE_LENGTH);
       this.voice = { gain, stop: (at) => osc.stop(at) };
@@ -78,11 +80,13 @@ export class Player {
     }
 
     const buffer = await this.load(inst, note);
+    if (id !== this.seq) return; // a newer note was requested meanwhile
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     const now = ctx.currentTime;
     gain.gain.setValueAtTime(volume, now);
     src.connect(gain);
+    gain.connect(ctx.destination);
     src.start(now);
     this.voice = { gain, stop: (at) => { try { src.stop(at); } catch { /* already stopped */ } } };
   }
